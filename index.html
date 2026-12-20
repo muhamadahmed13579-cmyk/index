@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Cardboard Spatial</title>
+<meta name="claude:search" content="A web prototype of a Vision Pro style mixed reality headset for a phone in a cardboard VR box. It shows the camera feed split into two eyes, tracks head movement, and floats Google app tiles and controls in the room that you select by looking. Similar to Google Cardboard passthrough demos.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;700&display=swap">
+<style>
+:root{--bg:#0e1116;--ink:#eef2f7;--mute:#9aa7b8;--glass:rgba(24,30,40,.62);--line:rgba(255,255,255,.18);--hi:#ffd37a;font-family:Figtree,system-ui,sans-serif;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+html{scroll-padding-top:env(safe-area-inset-top,0px);height:100%}
+*{box-sizing:border-box}
+body{margin:0;height:100%;background:var(--bg);color:var(--ink);overflow:hidden;-webkit-user-select:none;user-select:none;touch-action:none}
+#start{position:fixed;inset:0;display:flex;flex-direction:column;justify-content:center;gap:1.1rem;padding:1.6rem;max-width:34rem;margin:auto;overflow:auto}
+#start h1{font-size:2rem;line-height:1.1;margin:0}
+#start p,#start li{color:var(--mute);line-height:1.5;margin:0}
+#start ol{padding-left:1.2rem;display:grid;gap:.4rem;margin:0}
+.btn{font:inherit;font-weight:700;border:0;border-radius:.9rem;padding:.95rem 1.1rem;background:var(--hi);color:#1b1608;cursor:pointer}
+.btn.alt{background:transparent;color:var(--ink);border:1px solid var(--line)}
+#note{font-size:.85rem;color:var(--mute)}
+#stage{position:fixed;inset:0;display:none;background:radial-gradient(ellipse at 50% 60%,#2a3342,#0a0d12)}
+#stage.on{display:flex}
+.eye{position:relative;flex:1;overflow:hidden;background:#0a0d12}
+.eye video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.eye::after{content:"";position:absolute;inset:0;pointer-events:none;background:radial-gradient(ellipse at 50% 50%,transparent 58%,rgba(0,0,0,.75) 100%)}
+.stereo .eye+.eye{border-left:2px solid #000}
+.persp{position:absolute;inset:0;perspective:var(--P)}
+.world{position:absolute;left:50%;top:50%;width:0;height:0;transform-style:preserve-3d}
+.p{position:absolute;width:var(--w,24em);transform:rotateY(var(--y,0deg)) translateZ(calc(var(--r) * -1 * var(--k,1))) translate(-50%,-50%);background:var(--glass);border:1px solid var(--line);border-radius:1.6em;padding:1.1em;font-size:1em;box-shadow:0 1em 3em rgba(0,0,0,.4)}
+.p h2{margin:0 0 .6em;font-size:1.05em;font-weight:700}
+.p .sub{color:var(--mute);font-size:.8em}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:.7em}
+.t{display:flex;flex-direction:column;align-items:center;gap:.35em;padding:.7em .2em;border-radius:1em;border:1px solid transparent;font-size:.85em;background:rgba(255,255,255,.05)}
+.t i{font-style:normal;font-weight:700;width:2.4em;height:2.4em;border-radius:50%;display:grid;place-items:center;color:#10151c;font-size:1.05em}
+.b{display:block;width:100%;text-align:left;font-size:.9em;padding:.7em .8em;margin-top:.5em;border-radius:.9em;background:rgba(255,255,255,.07);border:1px solid transparent}
+.row{display:flex;gap:.5em;align-items:center;margin-top:.5em}
+.row .b{margin:0;text-align:center}
+.row span{flex:0 0 3.2em;text-align:center;font-weight:700}
+.gz{border-color:var(--hi)!important;background:rgba(255,211,122,.18)!important}
+.clk{font-size:2.6em;font-weight:700;line-height:1}
+.dim{opacity:.35}
+.ret{position:absolute;left:50%;top:50%;width:2.4em;height:2.4em;margin:-1.2em 0 0 -1.2em;border-radius:50%;pointer-events:none;z-index:5;background:conic-gradient(var(--hi) var(--p,0deg),rgba(255,255,255,.35) 0);-webkit-mask:radial-gradient(circle,transparent 55%,#000 58%,#000 100%);mask:radial-gradient(circle,transparent 55%,#000 58%,#000 100%)}
+.ret::after{content:"";position:absolute;left:50%;top:50%;width:.3em;height:.3em;margin:-.15em;border-radius:50%;background:#fff}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<div id="start">
+  <h1>Cardboard Spatial</h1>
+  <p>Floating windows over your camera view, built for a phone in a Cardboard-style VR box.</p>
+  <ol>
+    <li>Allow camera and motion access when asked.</li>
+    <li>Put the phone in the box, landscape.</li>
+    <li>Look at a button until the ring fills, or tap the screen to press it.</li>
+  </ol>
+  <button class="btn" id="go3d">Start in headset (split view)</button>
+  <button class="btn alt" id="go2d">Preview on one screen</button>
+  <p id="note">Needs HTTPS for the camera. On a computer, drag with the mouse to look around.</p>
+</div>
+<div id="stage"></div>
+<script>
+(function(){
+var APPS=[
+['search','Search','G','#8ab4f8','https://www.google.com','Search the web.'],
+['youtube','YouTube','▶','#ff8a80','https://www.youtube.com','Videos and live streams.'],
+['maps','Maps','⌖','#7ddc9a','https://maps.google.com','Places and directions.'],
+['gmail','Gmail','M','#ffab91','https://mail.google.com','Your inbox.'],
+['drive','Drive','△','#ffd166','https://drive.google.com','Files and documents.'],
+['photos','Photos','✿','#f6a6ff','https://photos.google.com','Your pictures.'],
+['meet','Meet','◉','#6ee7d8','https://meet.google.com','Video calls.'],
+['translate','Translate','A','#9bb4ff','https://translate.google.com','Translate text.'],
+['calendar','Calendar','31','#ffb870','https://calendar.google.com','Your schedule.']];
+var S={mode:'stereo',app:null,cams:[],ci:-1,label:'Starting…',camOk:false,ipd:8,recent:[],on:false,yaw:0,pitch:0,drag:false,o:null,yaw0:0,stream:null};
+var stage=document.getElementById('stage'),eyes=[],worlds=[],persps=[],vids=[],rets=[],P=800,gz=null,t0=0,cool=0;
+function pad(n){return (n<10?'0':'')+n}
+function esc(s){return String(s).replace(/[&<>]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;'}[c]})}
+function html(){
+ var d=new Date(),a=S.app?APPS.filter(function(x){return x[0]===S.app})[0]:null;
+ var h='<div class="p" style="--y:38deg;--w:19em"><h2>Controls</h2>'
+ +'<div class="b" data-act="mode">View: '+(S.mode==='stereo'?'Split (headset)':'Single')+'</div>'
+ +'<div class="b" data-act="cam">Camera: '+esc(S.label)+'</div>'
+ +'<div class="b" data-act="center">Recenter view</div>'
+ +'<div class="row"><div class="b" data-act="ipdm">−</div><span>'+S.ipd+'</span><div class="b" data-act="ipdp">+</div></div>'
+ +'<div class="sub" style="margin-top:.4em">Depth of floating windows</div>'
+ +'<div class="b" data-act="exit">Exit</div></div>';
+ h+='<div class="p" style="--y:-38deg;--w:19em"><div class="clk">'+pad(d.getHours())+':'+pad(d.getMinutes())+'</div>'
+ +'<div class="sub" style="margin:.4em 0 .9em">'+d.toDateString()+'</div><h2>Recent</h2>';
+ h+=S.recent.length?S.recent.map(function(r){return '<div class="b" data-act="app:'+r[0]+'">'+r[1]+'</div>'}).join(''):'<div class="sub">Apps you open show up here.</div>';
+ h+='</div>';
+ h+='<div class="p'+(a?' dim':'')+'" style="--w:26em"><h2>Apps</h2><div class="grid">'
+ +APPS.map(function(x){return '<div class="t" data-act="app:'+x[0]+'"><i style="background:'+x[3]+'">'+x[2]+'</i>'+x[1]+'</div>'}).join('')+'</div></div>';
+ if(a){h+='<div class="p" style="--w:20em;--k:.8"><h2>'+a[1]+'</h2><div class="sub" style="font-size:.95em;margin-bottom:.5em">'+a[5]+'</div>'
+ +'<div class="sub">Google sites can’t load inside another page, so this opens in a new tab. Tap the screen to open.</div>'
+ +'<div class="b" data-act="open:'+a[0]+'" data-tap="1" style="background:var(--hi);color:#1b1608;font-weight:700">Open '+a[1]+'</div>'
+ +'<div class="b" data-act="close">Close</div></div>'}
+ return h}
+function mark(a){document.querySelectorAll('.gz').forEach(function(e){e.classList.remove('gz')});
+ if(a)document.querySelectorAll('[data-act="'+a+'"]').forEach(function(e){e.classList.add('gz')})}
+function render(){var h=html();worlds.forEach(function(w){w.innerHTML=h});mark(gz)}
+function layout(){
+ var r=eyes[0].getBoundingClientRect(),H=r.height,W=r.width;
+ P=Math.max(H*1.25,W*0.9);
+ eyes.forEach(function(e){e.style.fontSize=(H/34)+'px';e.style.setProperty('--P',P+'px')});
+ worlds.forEach(function(w){w.style.setProperty('--r',P+'px')});
+ rets.forEach(function(r){r.style.fontSize=(H/34)+'px'})}
+function build(){
+ stage.innerHTML='';eyes=[];worlds=[];persps=[];vids=[];rets=[];
+ stage.className='on '+(S.mode==='stereo'?'stereo':'mono');
+ for(var i=0;i<(S.mode==='stereo'?2:1);i++){
+  var e=document.createElement('div');e.className='eye';
+  var v=document.createElement('video');v.muted=true;v.playsInline=true;v.setAttribute('playsinline','');v.autoplay=true;if(S.stream){v.srcObject=S.stream;v.play().catch(function(){})}
+  var p=document.createElement('div');p.className='persp';var w=document.createElement('div');w.className='world';p.appendChild(w);
+  var rt=document.createElement('div');rt.className='ret';
+  e.appendChild(v);e.appendChild(p);e.appendChild(rt);stage.appendChild(e);
+  eyes.push(e);worlds.push(w);persps.push(p);vids.push(v);rets.push(rt)}
+ layout();render()}
+async function cam(id){
+ if(S.stream){S.stream.getTracks().forEach(function(t){t.stop()})}
+ try{
+  var v=id?{deviceId:{exact:id}}:{facingMode:{ideal:'environment'}};v.width={ideal:1280};v.height={ideal:720};v.frameRate={ideal:60};
+  var st=await navigator.mediaDevices.getUserMedia({audio:false,video:v});
+  S.stream=st;vids.forEach(function(x){x.srcObject=st;x.play().catch(function(){})});
+  S.label=st.getVideoTracks()[0].label||'Camera';S.camOk=true;
+  S.cams=(await navigator.mediaDevices.enumerateDevices()).filter(function(d){return d.kind==='videoinput'});
+ }catch(err){S.camOk=false;S.label='No camera (check permission)'}
+ render()}
+function mul(a,b){var r=[],i,j,k;for(i=0;i<3;i++)for(j=0;j<3;j++){var s=0;for(k=0;k<3;k++)s+=a[i*3+k]*b[k*3+j];r.push(s)}return r}
+function Rx(t){var c=Math.cos(t),s=Math.sin(t);return [1,0,0,0,c,-s,0,s,c]}
+function Ry(t){var c=Math.cos(t),s=Math.sin(t);return [c,0,s,0,1,0,-s,0,c]}
+function Rz(t){var c=Math.cos(t),s=Math.sin(t);return [c,-s,0,s,c,0,0,0,1]}
+function camMat(){
+ var R=Math.PI/180;
+ if(S.o&&!S.drag){
+  var ori=((screen.orientation&&screen.orientation.angle)||window.orientation||0)*R;
+  return mul(mul(mul(mul(Ry(S.o.alpha*R),Rx(S.o.beta*R)),Rz(S.o.gamma*R)),Rx(-Math.PI/2)),Rz(-ori))}
+ return mul(Ry(S.yaw),Rx(S.pitch))}
+function center(){
+ if(S.o&&!S.drag){S.yaw0=0;var C=camMat();S.yaw0=Math.atan2(C[2],C[8])}else{S.yaw=0;S.pitch=0}}
+function frame(){
+ if(!S.on)return;
+ var C=camMat();if(S.o&&!S.drag)C=mul(Ry(-S.yaw0),C);
+ var f=[1,-1,1],W=[],i,j;
+ for(i=0;i<3;i++)for(j=0;j<3;j++)W[i*3+j]=C[j*3+i]*f[j]*f[i];
+ var m='matrix3d('+[W[0],W[3],W[6],0,W[1],W[4],W[7],0,W[2],W[5],W[8],0,0,0,0,1].join(',')+')';
+ worlds.forEach(function(w){w.style.transform='translateZ('+P+'px) '+m});
+ if(eyes.length>1){persps[0].style.transform='translateX('+S.ipd+'px)';persps[1].style.transform='translateX('+(-S.ipd)+'px)'}
+ else persps[0].style.transform='';
+ var r=eyes[0].getBoundingClientRect(),els=document.elementsFromPoint(r.left+r.width/2,r.top+r.height/2),el=null;
+ for(i=0;i<els.length;i++){if(els[i].dataset&&els[i].dataset.act&&eyes[0].contains(els[i])){el=els[i];break}}
+ var a=el?el.dataset.act:null,now=performance.now();
+ if(a!==gz){gz=a;t0=now;mark(a)}
+ var p=(a&&!el.dataset.tap)?Math.min(1,Math.max(0,(now-t0)/1300)):0;
+ rets.forEach(function(x){x.style.setProperty('--p',(p*360)+'deg')});
+ if(p>=1&&now>cool){fire(a);cool=now+1200;gz=null}
+ requestAnimationFrame(frame)}
+function fire(a){
+ var k=a.split(':');
+ if(k[0]==='app'){S.app=k[1];var x=APPS.filter(function(z){return z[0]===k[1]})[0];S.recent=[x].concat(S.recent.filter(function(z){return z[0]!==k[1]})).slice(0,4)}
+ else if(k[0]==='close')S.app=null;
+ else if(k[0]==='open'){var y=APPS.filter(function(z){return z[0]===k[1]})[0];window.open(y[4],'_blank')}
+ else if(a==='mode'){S.mode=S.mode==='stereo'?'mono':'stereo';build();return}
+ else if(a==='cam'){if(S.cams.length>1){var idx=0;S.cams.forEach(function(c,n){if(c.label===S.label)idx=n});cam(S.cams[(idx+1)%S.cams.length].deviceId);return}}
+ else if(a==='center')center();
+ else if(a==='ipdp')S.ipd=Math.min(40,S.ipd+2);
+ else if(a==='ipdm')S.ipd=Math.max(0,S.ipd-2);
+ else if(a==='exit'){exit();return}
+ render()}
+async function start(mode){
+ S.mode=mode;
+ try{if(window.DeviceOrientationEvent&&DeviceOrientationEvent.requestPermission){await DeviceOrientationEvent.requestPermission()}}catch(e){}
+ try{if(mode==='stereo'){await document.documentElement.requestFullscreen();if(screen.orientation&&screen.orientation.lock)await screen.orientation.lock('landscape')}}catch(e){}
+ try{if(navigator.wakeLock)navigator.wakeLock.request('screen')}catch(e){}
+ document.getElementById('start').style.display='none';
+ S.on=true;S.o=null;build();cam();
+ setTimeout(function(){if(S.o)center()},600);
+ requestAnimationFrame(frame)}
+function exit(){
+ S.on=false;if(S.stream)S.stream.getTracks().forEach(function(t){t.stop()});S.stream=null;
+ stage.className='';stage.innerHTML='';document.getElementById('start').style.display='flex';
+ try{if(document.fullscreenElement)document.exitFullscreen()}catch(e){}}
+window.addEventListener('deviceorientation',function(e){if(e.alpha!=null&&e.beta!=null)S.o={alpha:e.alpha,beta:e.beta,gamma:e.gamma}});
+var dx=0,dy=0;
+stage.addEventListener('pointerdown',function(e){dx=e.clientX;dy=e.clientY;stage._d=true});
+window.addEventListener('pointermove',function(e){if(!stage._d||S.o)return;S.drag=true;S.yaw+=(e.clientX-dx)*0.005;S.pitch=Math.max(-1.2,Math.min(1.2,S.pitch+(e.clientY-dy)*0.005));dx=e.clientX;dy=e.clientY});
+window.addEventListener('pointerup',function(e){
+ var moved=Math.abs(e.clientX-dx)+Math.abs(e.clientY-dy)>6;stage._d=false;S.drag=false;
+ if(!S.on)return;
+ var a=gz;
+ if(S.mode==='mono'&&e.target.closest){var t=e.target.closest('[data-act]');if(t)a=t.dataset.act}
+ if(a&&!moved){fire(a);cool=performance.now()+800;gz=null}});
+window.addEventListener('keydown',function(e){if(!S.on)return;if(e.key==='s')fire('mode');if(e.key==='r')center();if(e.key==='Escape')exit()});
+window.addEventListener('resize',function(){if(S.on)layout()});
+setInterval(function(){if(!S.on)return;var d=new Date(),t=pad(d.getHours())+':'+pad(d.getMinutes());document.querySelectorAll('.clk').forEach(function(c){if(c.textContent!==t)c.textContent=t})},1000);
+document.getElementById('go3d').onclick=function(){start('stereo')};
+document.getElementById('go2d').onclick=function(){start('mono')};
+})();
+</script>
+</body>
+</html>
